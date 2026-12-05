@@ -170,7 +170,5 @@ class A2C:
             "dist_entropy": entropy_coef * dist_entropy.item(),
             "importance_sampling": importance_sampling.mean().item(),
             "seac_policy_loss": seac_coef * seac_policy_loss.item(),
-            "seac_value_loss": seac_coef
-                               * value_loss_coef
-                               * seac_value_loss.item(),
+            "seac_value_loss": seac_coef * value_loss_coef * seac_value_loss.item(),
         }
