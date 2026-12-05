@@ -215,7 +215,7 @@ def main(
         desc=f"seed={seed}",
         unit="step",
         unit_scale=algorithm["num_steps"] * algorithm["num_processes"],
-        mininterval=10,
+        mininterval=1,
     )
 
     with logging_redirect_tqdm():
