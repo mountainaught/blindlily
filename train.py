@@ -18,7 +18,8 @@ from tqdm import tqdm
 from tqdm.contrib.logging import logging_redirect_tqdm
 
 import utils
-from a2c import A2C, config as algorithm
+from a2c import config as algorithm
+from batched import BatchedSEAC
 from envs import make_vec_envs
 from wrappers import RecordEpisodeStatistics
 
@@ -87,7 +88,7 @@ def _squash_info(info):
 
 
 def evaluate(
-    agents,
+    seac,
     monitor_dir,
     episodes_per_eval,
     env_name,
@@ -108,38 +109,16 @@ def evaluate(
         monitor_dir=monitor_dir,
     )
 
-    n_obs = eval_envs.reset()
-    n_recurrent_hidden_states = [
-        torch.zeros(
-            episodes_per_eval, agent.model.recurrent_hidden_state_size, device=device
-        )
-        for agent in agents
-    ]
-    masks = torch.zeros(episodes_per_eval, 1, device=device)
+    n_obs = torch.stack(eval_envs.reset())
 
     all_infos = []
 
     while len(all_infos) < episodes_per_eval:
-        with torch.no_grad():
-            _, n_action, _, n_recurrent_hidden_states = zip(
-                *[
-                    agent.model.act(
-                        n_obs[agent.agent_id], recurrent_hidden_states, masks
-                    )
-                    for agent, recurrent_hidden_states in zip(
-                        agents, n_recurrent_hidden_states
-                    )
-                ]
-            )
+        _, n_action, _ = seac.model.act(n_obs)
 
         # Obser reward and next obs
         n_obs, _, done, infos = eval_envs.step(n_action)
-
-        n_masks = torch.tensor(
-            [[0.0] if done_ else [1.0] for done_ in done],
-            dtype=torch.float32,
-            device=device,
-        )
+        n_obs = torch.stack(n_obs)
         all_infos.extend([i for i in infos if "episode_reward" in i])
 
     eval_envs.close()
@@ -193,15 +172,9 @@ def main(
         algorithm["device"],
     )
 
-    agents = [
-        _capture(A2C, i, osp, asp)
-        for i, (osp, asp) in enumerate(zip(envs.observation_space, envs.action_space))
-    ]
-    obs = envs.reset()
-
-    for i in range(len(obs)):
-        agents[i].storage.obs[0].copy_(obs[i])
-        agents[i].storage.to(algorithm["device"])
+    # all agents in one batched model; see batched.py
+    seac = _capture(BatchedSEAC, envs.observation_space, envs.action_space)
+    seac.storage.obs[0].copy_(torch.stack(envs.reset()))
 
     start = time.time()
     num_updates = (
@@ -217,61 +190,47 @@ def main(
         unit_scale=algorithm["num_steps"] * algorithm["num_processes"],
         mininterval=1,
     )
-
     with logging_redirect_tqdm():
         for j in progress:
             for step in range(algorithm["num_steps"]):
-                # Sample actions
-                with torch.no_grad():
-                    n_value, n_action, n_action_log_prob, n_recurrent_hidden_states = zip(
-                        *[
-                            agent.model.act(
-                                agent.storage.obs[step],
-                                agent.storage.recurrent_hidden_states[step],
-                                agent.storage.masks[step],
-                            )
-                            for agent in agents
-                        ]
-                    )
+                # Sample actions for every agent at once: [N, P, 1]
+                n_value, n_action, n_action_log_prob = seac.model.act(seac.storage.obs[step])
+
                 # Obser reward and next obs
                 obs, reward, done, infos = envs.step(n_action)
 
                 # If done then clean the history of observations.
-                masks = torch.tensor([[0.0] if done_ else [1.0] for done_ in done])
+                masks = (1.0 - done).unsqueeze(1)
 
                 bad_masks = torch.tensor(
                     [
                         [0.0] if info.get("TimeLimit.truncated", False) else [1.0]
                         for info in infos
-                    ]
+                    ],
+                    device=masks.device,
                 )
-                for i in range(len(agents)):
-                    agents[i].storage.insert(
-                        obs[i],
-                        n_recurrent_hidden_states[i],
-                        n_action[i],
-                        n_action_log_prob[i],
-                        n_value[i],
-                        reward[:, i].unsqueeze(1),
-                        masks,
-                        bad_masks,
-                    )
+                seac.storage.insert(
+                    torch.stack(obs),
+                    n_action,
+                    n_action_log_prob,
+                    n_value,
+                    reward.t().unsqueeze(-1),  # [P, N] -> [N, P, 1]
+                    masks,
+                    bad_masks,
+                )
 
                 for info in infos:
                     if "episode_reward" in info:
                         all_infos.append(info)
 
-            for agent in agents:
-                _capture(agent.compute_returns)
+            _capture(seac.compute_returns)
+            loss = _capture(seac.update)
+            seac.storage.after_update()
 
-            for agent in agents:
-                loss = _capture(agent.update, [a.storage for a in agents])
+            if writer:
                 for k, v in loss.items():
-                    if writer:
-                        writer.add_scalar(f"agent{agent.agent_id}/{k}", v, j)
-
-            for agent in agents:
-                agent.storage.after_update()
+                    for agent_id, x in enumerate(v.tolist()):
+                        writer.add_scalar(f"agent{agent_id}/{k}", x, j)
 
             if j % log_interval == 0 and len(all_infos) > 1:
                 squashed = _squash_info(all_infos)
@@ -296,10 +255,7 @@ def main(
                 j > 0 and j % save_interval == 0 or j == num_updates
             ):
                 cur_save_dir = path.join(save_dir, f"u{j}")
-                for agent in agents:
-                    save_at = path.join(cur_save_dir, f"agent{agent.agent_id}")
-                    os.makedirs(save_at, exist_ok=True)
-                    agent.save(save_at)
+                seac.save(cur_save_dir)  # batched.pt + per-agent agentX/models.pt
                 shutil.make_archive(cur_save_dir, "xztar", save_dir, f"u{j}")
                 shutil.rmtree(cur_save_dir)
 
@@ -307,7 +263,7 @@ def main(
                 j > 0 and j % eval_interval == 0 or j == num_updates
             ):
                 evaluate(
-                    agents,
+                    seac,
                     os.path.join(eval_dir, f"u{j}"),
                     episodes_per_eval,
                     env_name,
