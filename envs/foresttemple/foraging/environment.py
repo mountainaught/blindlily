@@ -78,22 +78,22 @@ class ForagingEnv(gym.Env):
     )  # reward is available only if is_self
 
     def __init__(
-        self,
-        players,
-        min_player_level,
-        max_player_level,
-        min_food_level,
-        max_food_level,
-        field_size,
-        max_num_food,
-        sight,
-        max_episode_steps,
-        force_coop,
-        normalize_reward=True,
-        grid_observation=False,
-        observe_agent_levels=True,
-        penalty=0.0,
-        render_mode=None,
+            self,
+            players,
+            min_player_level,
+            max_player_level,
+            min_food_level,
+            max_food_level,
+            field_size,
+            max_num_food,
+            sight,
+            max_episode_steps,
+            force_coop,
+            normalize_reward=True,
+            grid_observation=False,
+            observe_agent_levels=True,
+            penalty=0.0,
+            render_mode=None,
     ):
         self.logger = logging.getLogger(__name__)
         self.render_mode = render_mode
@@ -105,7 +105,7 @@ class ForagingEnv(gym.Env):
 
         if isinstance(min_food_level, Iterable):
             assert (
-                len(min_food_level) == max_num_food
+                    len(min_food_level) == max_num_food
             ), "min_food_level must be a scalar or a list of length max_num_food"
             self.min_food_level = np.array(min_food_level)
         else:
@@ -115,7 +115,7 @@ class ForagingEnv(gym.Env):
             self.max_food_level = None
         elif isinstance(max_food_level, Iterable):
             assert (
-                len(max_food_level) == max_num_food
+                    len(max_food_level) == max_num_food
             ), "max_food_level must be a scalar or a list of length max_num_food"
             self.max_food_level = np.array(max_food_level)
         else:
@@ -124,10 +124,10 @@ class ForagingEnv(gym.Env):
         if self.max_food_level is not None:
             # check if min_food_level is less than max_food_level
             for min_food_level, max_food_level in zip(
-                self.min_food_level, self.max_food_level
+                    self.min_food_level, self.max_food_level
             ):
                 assert (
-                    min_food_level <= max_food_level
+                        min_food_level <= max_food_level
                 ), "min_food_level must be less than or equal to max_food_level for each food"
 
         self.max_num_food = max_num_food
@@ -135,7 +135,7 @@ class ForagingEnv(gym.Env):
 
         if isinstance(min_player_level, Iterable):
             assert (
-                len(min_player_level) == players
+                    len(min_player_level) == players
             ), "min_player_level must be a scalar or a list of length players"
             self.min_player_level = np.array(min_player_level)
         else:
@@ -143,7 +143,7 @@ class ForagingEnv(gym.Env):
 
         if isinstance(max_player_level, Iterable):
             assert (
-                len(max_player_level) == players
+                    len(max_player_level) == players
             ), "max_player_level must be a scalar or a list of length players"
             self.max_player_level = np.array(max_player_level)
         else:
@@ -152,11 +152,12 @@ class ForagingEnv(gym.Env):
         if self.max_player_level is not None:
             # check if min_player_level is less than max_player_level for each player
             for i, (min_player_level, max_player_level) in enumerate(
-                zip(self.min_player_level, self.max_player_level)
+                    zip(self.min_player_level, self.max_player_level)
             ):
                 assert (
-                    min_player_level <= max_player_level
-                ), f"min_player_level must be less than or equal to max_player_level for each player but was {min_player_level} > {max_player_level} for player {i}"
+                        min_player_level <= max_player_level
+                ), (f"min_player_level must be less than or equal to max_player_level for each player but was "
+                    f"{min_player_level} > {max_player_level} for player {i}")
 
         self.sight = sight
         self.force_coop = force_coop
@@ -304,25 +305,25 @@ class ForagingEnv(gym.Env):
     def neighborhood(self, row, col, distance=1, ignore_diag=False):
         if not ignore_diag:
             return self.field[
-                max(row - distance, 0) : min(row + distance + 1, self.rows),
-                max(col - distance, 0) : min(col + distance + 1, self.cols),
+                max(row - distance, 0): min(row + distance + 1, self.rows),
+                max(col - distance, 0): min(col + distance + 1, self.cols),
             ]
 
         return (
-            self.field[
-                max(row - distance, 0) : min(row + distance + 1, self.rows), col
-            ].sum()
-            + self.field[
-                row, max(col - distance, 0) : min(col + distance + 1, self.cols)
-            ].sum()
+                self.field[
+                    max(row - distance, 0): min(row + distance + 1, self.rows), col
+                ].sum()
+                + self.field[
+                    row, max(col - distance, 0): min(col + distance + 1, self.cols)
+                ].sum()
         )
 
     def adjacent_food(self, row, col):
         return (
-            self.field[max(row - 1, 0), col]
-            + self.field[min(row + 1, self.rows - 1), col]
-            + self.field[row, max(col - 1, 0)]
-            + self.field[row, min(col + 1, self.cols - 1)]
+                self.field[max(row - 1, 0), col]
+                + self.field[min(row + 1, self.rows - 1), col]
+                + self.field[row, max(col - 1, 0)]
+                + self.field[row, min(col + 1, self.cols - 1)]
         )
 
     def adjacent_food_location(self, row, col):
@@ -339,10 +340,8 @@ class ForagingEnv(gym.Env):
         return [
             player
             for player in self.players
-            if abs(player.position[0] - row) == 1
-            and player.position[1] == col
-            or abs(player.position[1] - col) == 1
-            and player.position[0] == row
+            if abs(player.position[0] - row) == 1 and player.position[1] == col
+            or abs(player.position[1] - col) == 1 and player.position[0] == row
         ]
 
     def spawn_food(self, max_num_food, min_levels, max_levels):
@@ -362,9 +361,9 @@ class ForagingEnv(gym.Env):
 
             # check if it has neighbors:
             if (
-                self.neighborhood(row, col).sum() > 0
-                or self.neighborhood(row, col, distance=2, ignore_diag=True) > 0
-                or not self._is_empty_location(row, col)
+                    self.neighborhood(row, col).sum() > 0
+                    or self.neighborhood(row, col, distance=2, ignore_diag=True) > 0
+                    or not self._is_empty_location(row, col)
             ):
                 continue
 
@@ -393,7 +392,7 @@ class ForagingEnv(gym.Env):
         min_player_levels = min_player_levels[player_permutation]
         max_player_levels = max_player_levels[player_permutation]
         for player, min_player_level, max_player_level in zip(
-            self.players, min_player_levels, max_player_levels
+                self.players, min_player_levels, max_player_levels
         ):
             attempts = 0
             player.reward = 0
@@ -415,23 +414,23 @@ class ForagingEnv(gym.Env):
             return True
         elif action == Action.NORTH:
             return (
-                player.position[0] > 0
-                and self.field[player.position[0] - 1, player.position[1]] == 0
+                    player.position[0] > 0
+                    and self.field[player.position[0] - 1, player.position[1]] == 0
             )
         elif action == Action.SOUTH:
             return (
-                player.position[0] < self.rows - 1
-                and self.field[player.position[0] + 1, player.position[1]] == 0
+                    player.position[0] < self.rows - 1
+                    and self.field[player.position[0] + 1, player.position[1]] == 0
             )
         elif action == Action.WEST:
             return (
-                player.position[1] > 0
-                and self.field[player.position[0], player.position[1] - 1] == 0
+                    player.position[1] > 0
+                    and self.field[player.position[0], player.position[1] - 1] == 0
             )
         elif action == Action.EAST:
             return (
-                player.position[1] < self.cols - 1
-                and self.field[player.position[0], player.position[1] + 1] == 0
+                    player.position[1] < self.cols - 1
+                    and self.field[player.position[0], player.position[1] + 1] == 0
             )
         elif action == Action.LOAD:
             return self.adjacent_food(*player.position) > 0
@@ -453,29 +452,15 @@ class ForagingEnv(gym.Env):
             actions=self._valid_actions[player],
             players=[
                 self.PlayerObservation(
-                    position=self._transform_to_neighborhood(
-                        player.position, self.sight, a.position
-                    ),
+                    position=self._transform_to_neighborhood(player.position, self.sight, a.position),
                     level=a.level,
                     is_self=a == player,
                     history=a.history,
                     reward=a.reward if a == player else None,
                 )
                 for a in self.players
-                if (
-                    min(
-                        self._transform_to_neighborhood(
-                            player.position, self.sight, a.position
-                        )
-                    )
-                    >= 0
-                )
-                and max(
-                    self._transform_to_neighborhood(
-                        player.position, self.sight, a.position
-                    )
-                )
-                <= 2 * self.sight
+                if min(self._transform_to_neighborhood(player.position, self.sight, a.position)) >= 0
+                and max(self._transform_to_neighborhood(player.position, self.sight, a.position)) <= 2 * self.sight
             ],
             # todo also check max?
             field=np.copy(self.neighborhood(*player.position, self.sight)),
@@ -538,16 +523,16 @@ class ForagingEnv(gym.Env):
                     agents_layer[player_x + self.sight, player_y + self.sight] = 1
 
             foods_layer = np.zeros(grid_shape, dtype=np.float32)
-            foods_layer[self.sight : -self.sight, self.sight : -self.sight] = (
+            foods_layer[self.sight: -self.sight, self.sight: -self.sight] = (
                 self.field.copy()
             )
 
             access_layer = np.ones(grid_shape, dtype=np.float32)
             # out of bounds not accessible
             access_layer[: self.sight, :] = 0.0
-            access_layer[-self.sight :, :] = 0.0
+            access_layer[-self.sight:, :] = 0.0
             access_layer[:, : self.sight] = 0.0
-            access_layer[:, -self.sight :] = 0.0
+            access_layer[:, -self.sight:] = 0.0
             # agent locations are not accessible
             for player in self.players:
                 player_x, player_y = player.position
@@ -697,7 +682,7 @@ class ForagingEnv(gym.Env):
             self.field[frow, fcol] = 0
 
         self._game_over = (
-            self.field.sum() == 0 or self._max_episode_steps <= self.current_step
+                self.field.sum() == 0 or self._max_episode_steps <= self.current_step
         )
         self._gen_valid_moves()
 
