@@ -1,13 +1,15 @@
 import gymnasium as gym
+import lbforaging  # noqa: registers Foraging-* envs with gymnasium
+import rware  # noqa: registers rware-* envs
 import torch
 from gymnasium.wrappers import RecordVideo, TimeLimit
 
 from a2c import A2C
 from wrappers import RecordEpisodeStatistics, RenderRGB
 
-path = "pretrained/rware-small-4ag"
-env_name = "rware-small-4ag-v2"
-time_limit = 500  # 25 for LBF
+model_id = "20261205-174423-530426/u375000"
+env_name = "Foraging-10x10-3p-3f-v3"
+time_limit = 25  # 25 for LBF, 500 for rware
 
 EPISODES = 5
 
@@ -17,11 +19,11 @@ agents = [
     for i, (osp, asp) in enumerate(zip(env.observation_space, env.action_space))
 ]
 for agent in agents:
-    agent.restore(path + f"/agent{agent.agent_id}")
+    agent.restore("results/trained_models/" + model_id + f"/agent{agent.agent_id}")
 
 for ep in range(EPISODES):
     env = gym.make(env_name, render_mode="rgb_array")
-    env = RecordVideo(RenderRGB(env), f"seac_rware-small-4ag_eval/video_ep{ep + 1}")
+    env = RecordVideo(RenderRGB(env), f"results/video/{model_id}/video_ep{ep + 1}")
     env = TimeLimit(env, time_limit)
     env = RecordEpisodeStatistics(env)
 

@@ -4,6 +4,8 @@ from pathlib import Path
 from itertools import product
 from collections import defaultdict
 import re
+import shlex
+import sys
 
 import click
 
@@ -30,7 +32,7 @@ def _get_ingredient_from_mask(mask):
     return None, mask
 
 
-def _validate_config_mask(values):
+def _validate_config_mask(ctx, param, values):
     for v in values:
         ingredient, _ = _get_ingredient_from_mask(v)
         if ingredient not in _NAMED_CONFIGS:
@@ -48,7 +50,6 @@ def _filter_configs(configs, mask):
 
 
 def work(cmd):
-    cmd = cmd.split(" ")
     return subprocess.call(cmd, shell=False)
 
 
@@ -68,7 +69,20 @@ def work(cmd):
     help="Regex mask to filter configs/. Ingredient separator with forward slash \
     '/'. E.g. 'algorithm/rware*'. By default all configs found are used.",
 )
-def main(seeds, cpus, config_mask):
+@click.option(
+    "--args",
+    "extra_args",
+    default="",
+    help="Extra arguments passed to every train.py run, "
+    "e.g. 'algorithm.num_processes=8 algorithm.lr=6e-4'.",
+)
+@click.option(
+    "--dummy/--subproc",
+    default=True,
+    show_default=True,
+    help="Step each run's envs in its own process (dummy) or in subprocesses.",
+)
+def main(seeds, cpus, config_mask, extra_args, dummy):
     pool = multiprocessing.Pool(processes=cpus)
 
     configs = _NAMED_CONFIGS
@@ -92,7 +106,8 @@ def main(seeds, cpus, config_mask):
     )
 
     configs = [
-        "python train.py dummy_vecenv=True " + " ".join(c) for c in configs
+        [sys.executable, "train.py", f"dummy_vecenv={dummy}", *c, *shlex.split(extra_args)]
+        for c in configs
     ]
 
     print(pool.map(work, configs))

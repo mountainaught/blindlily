@@ -18,7 +18,7 @@ class MADummyVecEnv(DummyVecEnv):
 def make_env(env_id, rank, time_limit, wrappers, monitor_dir):
     def _thunk():
 
-        env = gym.make(env_id, render_mode="rgb_array" if monitor_dir else None)
+        env = gym.make(env_id, render_mode="rgb_array" if monitor_dir else None, disable_env_checker=True)
 
         if time_limit:
             env = TimeLimit(env, time_limit)
