@@ -14,6 +14,8 @@ import rware  # noqa
 import torch
 import yaml
 from torch.utils.tensorboard import SummaryWriter
+from tqdm import tqdm
+from tqdm.contrib.logging import logging_redirect_tqdm
 
 import utils
 from a2c import config as algorithm
@@ -181,87 +183,94 @@ def main(
 
     all_infos = deque(maxlen=10)
 
-    for j in range(1, num_updates + 1):
+    progress = tqdm(
+        range(1, num_updates + 1),
+        desc=f"seed={seed}",
+        unit="step",
+        unit_scale=algorithm["num_steps"] * algorithm["num_processes"],
+        mininterval=1,
+    )
+    with logging_redirect_tqdm():
+        for j in progress:
+            for step in range(algorithm["num_steps"]):
+                # Sample actions for every agent at once: [N, P, 1]
+                n_value, n_action, n_action_log_prob = seac.model.act(seac.storage.obs[step])
 
-        for step in range(algorithm["num_steps"]):
-            # Sample actions for every agent at once: [N, P, 1]
-            n_value, n_action, n_action_log_prob = seac.model.act(seac.storage.obs[step])
+                # Obser reward and next obs
+                obs, reward, done, infos = envs.step(n_action)
 
-            # Obser reward and next obs
-            obs, reward, done, infos = envs.step(n_action)
+                # If done then clean the history of observations.
+                masks = (1.0 - done).unsqueeze(1)
 
-            # If done then clean the history of observations.
-            masks = (1.0 - done).unsqueeze(1)
+                bad_masks = torch.tensor(
+                    [
+                        [0.0] if info.get("TimeLimit.truncated", False) else [1.0]
+                        for info in infos
+                    ],
+                    device=masks.device,
+                )
+                seac.storage.insert(
+                    torch.stack(obs),
+                    n_action,
+                    n_action_log_prob,
+                    n_value,
+                    reward.t().unsqueeze(-1),  # [P, N] -> [N, P, 1]
+                    masks,
+                    bad_masks,
+                )
 
-            bad_masks = torch.tensor(
-                [
-                    [0.0] if info.get("TimeLimit.truncated", False) else [1.0]
-                    for info in infos
-                ],
-                device=masks.device,
-            )
-            seac.storage.insert(
-                torch.stack(obs),
-                n_action,
-                n_action_log_prob,
-                n_value,
-                reward.t().unsqueeze(-1),  # [P, N] -> [N, P, 1]
-                masks,
-                bad_masks,
-            )
+                for info in infos:
+                    if "episode_reward" in info:
+                        all_infos.append(info)
 
-            for info in infos:
-                if "episode_reward" in info:
-                    all_infos.append(info)
+            _capture(seac.compute_returns)
+            loss = _capture(seac.update)
+            seac.storage.after_update()
 
-        _capture(seac.compute_returns)
-        loss = _capture(seac.update)
-        seac.storage.after_update()
+            if writer:
+                for k, v in loss.items():
+                    for agent_id, x in enumerate(v.tolist()):
+                        writer.add_scalar(f"agent{agent_id}/{k}", x, j)
 
-        if writer:
-            for k, v in loss.items():
-                for agent_id, x in enumerate(v.tolist()):
-                    writer.add_scalar(f"agent{agent_id}/{k}", x, j)
+            if j % log_interval == 0 and len(all_infos) > 1:
+                squashed = _squash_info(all_infos)
 
-        if j % log_interval == 0 and len(all_infos) > 1:
-            squashed = _squash_info(all_infos)
+                total_num_steps = (
+                    (j + 1) * algorithm["num_processes"] * algorithm["num_steps"]
+                )
+                end = time.time()
+                _log.info(
+                    f"Updates {j}, num timesteps {total_num_steps}, FPS {int(total_num_steps / (end - start))}"
+                )
+                _log.info(
+                    f"Last {len(all_infos)} training episodes mean reward {squashed['episode_reward'].sum():.3f}"
+                )
 
-            total_num_steps = (
-                (j + 1) * algorithm["num_processes"] * algorithm["num_steps"]
-            )
-            end = time.time()
-            _log.info(
-                f"Updates {j}, num timesteps {total_num_steps}, FPS {int(total_num_steps / (end - start))}"
-            )
-            _log.info(
-                f"Last {len(all_infos)} training episodes mean reward {squashed['episode_reward'].sum():.3f}"
-            )
+                for k, v in squashed.items():
+                    if writer:
+                        writer.add_scalar(k, v, j)
+                all_infos.clear()
 
-            for k, v in squashed.items():
-                if writer:
-                    writer.add_scalar(k, v, j)
-            all_infos.clear()
+            if save_interval is not None and (
+                j > 0 and j % save_interval == 0 or j == num_updates
+            ):
+                cur_save_dir = path.join(save_dir, f"u{j}")
+                seac.save(cur_save_dir)  # batched.pt + per-agent agentX/models.pt
+                shutil.make_archive(cur_save_dir, "xztar", save_dir, f"u{j}")
+                shutil.rmtree(cur_save_dir)
 
-        if save_interval is not None and (
-            j > 0 and j % save_interval == 0 or j == num_updates
-        ):
-            cur_save_dir = path.join(save_dir, f"u{j}")
-            seac.save(cur_save_dir)  # batched.pt + per-agent agentX/models.pt
-            shutil.make_archive(cur_save_dir, "xztar", save_dir, f"u{j}")
-            shutil.rmtree(cur_save_dir)
-
-        if eval_interval is not None and (
-            j > 0 and j % eval_interval == 0 or j == num_updates
-        ):
-            evaluate(
-                seac,
-                os.path.join(eval_dir, f"u{j}"),
-                episodes_per_eval,
-                env_name,
-                seed,
-                dummy_vecenv,
-                time_limit,
-            )
+            if eval_interval is not None and (
+                j > 0 and j % eval_interval == 0 or j == num_updates
+            ):
+                evaluate(
+                    seac,
+                    os.path.join(eval_dir, f"u{j}"),
+                    episodes_per_eval,
+                    env_name,
+                    seed,
+                    dummy_vecenv,
+                    time_limit,
+                )
     envs.close()
 
 
