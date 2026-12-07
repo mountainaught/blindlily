@@ -4,4 +4,4 @@ This repo has:
 - the ForestTemple environment for evaluating agent performance, based on [Level Based Foraging](https://github.com/uoe-agents/lb-foraging)
 - the Selective SEAC implementation
 
-Made for BIOE8077 Reinforcement Learning for Bioengineers
+Made for BIOE70077 Reinforcement Learning for Bioengineers
