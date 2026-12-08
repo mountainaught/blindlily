@@ -11,6 +11,7 @@ from os import path
 import lbforaging  # noqa
 import numpy as np
 import rware  # noqa
+import environments.foresttemple # noqa
 import torch
 import yaml
 from torch.utils.tensorboard import SummaryWriter

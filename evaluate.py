@@ -1,14 +1,15 @@
 import gymnasium as gym
 import lbforaging  # noqa: registers Foraging-* envs with gymnasium
 import rware  # noqa: registers rware-* envs
+import environments.foresttemple # noqa
 import torch
 from gymnasium.wrappers import RecordVideo, TimeLimit
 
 from a2c import A2C
 from wrappers import RecordEpisodeStatistics, RenderRGB
 
-model_id = "20261205-174423-530426/u375000"
-env_name = "Foraging-10x10-3p-3f-v3"
+model_id = "20261207-182100-5087/u375000"
+env_name = "ForestTemple-10x10-2p-2f-2c-v0"
 time_limit = 25  # 25 for LBF, 500 for rware
 
 EPISODES = 5

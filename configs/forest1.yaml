@@ -1,0 +1,3 @@
+env_name: ForestTemple-10x10-2p-2f-2c-v0
+num_env_steps: 30000000.0
+time_limit: 25

@@ -10,9 +10,9 @@ from itertools import product
 
 from gymnasium.envs.registration import EnvSpec, registry
 
-from .foraging import Action, CellEntity, Colour, ForestTempleEnv  # noqa: F401
+from .temple import Action, CellEntity, Colour, ForestTempleEnv  # noqa: F401
 
-_ENTRY_POINT = f"{__name__}.foraging:ForestTempleEnv"
+_ENTRY_POINT = f"{__name__}.temple:ForestTempleEnv"
 
 SIZES = range(5, 20)
 PLAYERS = range(2, 10)
