@@ -44,6 +44,7 @@ config = dict(
     eval_dir="./results/video/{id}",
     loss_dir="./results/loss/{id}",
     save_dir="./results/trained_models/{id}",
+    model_id=None,
 
     log_interval=2000,
     save_interval=int(1e6),
@@ -138,12 +139,17 @@ def main(
     save_dir,
     eval_dir,
     loss_dir,
+    model_id,
     log_interval,
     save_interval,
     eval_interval,
     episodes_per_eval,
 ):
-    run_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+    if model_id:
+        run_id = f"{model_id}-{time.strftime('%Y%m%d-%H%M%S')}"
+    else:
+        run_id = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+
     torch.manual_seed(seed)
     np.random.seed(seed)
 

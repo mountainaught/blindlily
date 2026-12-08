@@ -8,7 +8,7 @@ from gymnasium.wrappers import RecordVideo, TimeLimit
 from a2c import A2C
 from wrappers import RecordEpisodeStatistics, RenderRGB
 
-model_id = "20261207-200210-119131/u375000"
+model_id = "iac_400-20261208-215909/u375000"
 env_name = "ForestTemple-10x10-2f-v0"
 time_limit = 25  # 25 for LBF, 500 for rware
 
