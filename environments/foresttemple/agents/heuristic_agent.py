@@ -2,7 +2,7 @@ import random
 
 import numpy as np
 
-from ..foraging.environment import Action
+from ..temple.environment import Action
 from .agent import BaseAgent
 
 

@@ -4,16 +4,17 @@ The foraging rules are those of lbforaging: agents (with levels) move around a
 grid and LOAD adjacent food when the summed level of the loading agents is at
 least the food's level.
 
-On top of that, ``num_colours * tiles_per_colour`` coloured tiles are scattered
-over the grid and every agent is secretly assigned one of the colours at reset.
-Agents can see tiles and their colours, but never their own colour (nor anyone
-else's). Stepping onto a tile of your own colour gives ``tile_reward``; stepping
-onto any other colour costs ``tile_penalty``. With ``consume_tiles`` (default)
-a tile disappears once someone steps on it.
+There are always exactly two agents: agent 0 is always red, agent 1 always
+blue. ``tiles_per_colour`` red and blue tiles are scattered over the grid.
+Agents see the tiles and their colours, but never their own colour (nor the
+other agent's). Each tile is worth ``TILE_VALUE_PER_COLOUR / tiles_per_colour``
+(so all tiles together are worth 1, like all the food): stepping onto a tile of
+your own colour gives that much, stepping onto the other colour costs that
+much. A tile disappears once someone steps on it.
 """
 
 from collections import Counter, namedtuple
-from enum import Enum, IntEnum
+from enum import IntEnum
 
 import gymnasium as gym
 import numpy as np
@@ -46,37 +47,29 @@ class CellEntity(IntEnum):
     TILE = 4
 
 
-class Colour(Enum):
-    """Tile / agent colours, chosen to be easy to tell apart (also for most
-    colour-blind viewers). Index 0 is reserved for "no tile"."""
+class Colour(IntEnum):
+    """Agent / tile colours. 0 is used for "no tile" in ``env.tiles``."""
 
-    RED = (1, (220, 40, 40))
-    BLUE = (2, (30, 100, 230))
-    YELLOW = (3, (245, 200, 0))
-    GREEN = (4, (30, 160, 60))
-    PURPLE = (5, (150, 60, 190))
-    ORANGE = (6, (245, 125, 20))
-    CYAN = (7, (0, 195, 205))
-    PINK = (8, (240, 110, 190))
+    RED = 1
+    BLUE = 2
 
-    def __init__(self, index, rgb):
-        self.index = index
-        self.rgb = rgb
-
-    @classmethod
-    def from_index(cls, index):
-        return _COLOURS_BY_INDEX[index]
+    @property
+    def rgb(self):
+        return _RGB[self]
 
 
-_COLOURS_BY_INDEX = {c.index: c for c in Colour}
-MAX_COLOURS = len(Colour)
+_RGB = {Colour.RED: (220, 40, 40), Colour.BLUE: (30, 100, 230)}
+N_AGENTS = 2
+AGENT_COLOURS = (Colour.RED, Colour.BLUE)  # agent 0 is red, agent 1 is blue
+TILE_VALUE_PER_COLOUR = 0.5  # split evenly over that colour's tiles
+N_COLOURS = len(Colour)
 
 
 class Player:
     def __init__(self):
         self.position = None
         self.level = None
-        self.colour = None  # Colour index, 1..num_colours
+        self.colour = None  # Colour
         self.score = 0.0
         self.reward = 0.0
         self.history = []
@@ -114,7 +107,6 @@ class ForestTempleEnv(gym.Env):
 
     def __init__(
             self,
-            players,
             min_player_level,
             max_player_level,
             min_food_level,
@@ -128,20 +120,14 @@ class ForestTempleEnv(gym.Env):
             grid_observation=False,
             observe_agent_levels=True,
             penalty=0.0,
-            num_colours=2,
             tiles_per_colour=1,
-            tile_reward=0.25,
-            tile_penalty=0.25,
-            consume_tiles=True,
             render_mode=None,
     ):
-        if not 1 <= num_colours <= MAX_COLOURS:
-            raise ValueError(f"num_colours must be between 1 and {MAX_COLOURS}")
-        if tiles_per_colour < 0:
-            raise ValueError("tiles_per_colour must be >= 0")
+        if tiles_per_colour < 1:
+            raise ValueError("tiles_per_colour must be >= 1")
 
         self.render_mode = render_mode
-        self.n_agents = players
+        self.n_agents = players = N_AGENTS
         self.players = [Player() for _ in range(players)]
         self.field = np.zeros(field_size, np.int32)  # food levels
         self.tiles = np.zeros(field_size, np.int8)  # Colour index, 0 = no tile
@@ -168,11 +154,8 @@ class ForestTempleEnv(gym.Env):
         self._grid_observation = grid_observation
         self._observe_agent_levels = observe_agent_levels
 
-        self.num_colours = num_colours
         self.tiles_per_colour = tiles_per_colour
-        self.tile_reward = tile_reward
-        self.tile_penalty = tile_penalty
-        self.consume_tiles = consume_tiles
+        self.tile_value = TILE_VALUE_PER_COLOUR / tiles_per_colour
 
         self.current_step = 0
         self._game_over = False
@@ -182,15 +165,12 @@ class ForestTempleEnv(gym.Env):
 
         # vector observation layout:
         #   [food (y, x, level)] * max_num_food
-        #   [agent (y, x[, level])] * players       (self first)
-        #   [tile (y, x)] * tiles_per_colour, for each colour in order
+        #   [agent (y, x[, level])] * 2       (self first)
+        #   [red tile (y, x)] * tiles_per_colour, [blue tile (y, x)] * tiles_per_colour
         self._player_obs_len = 3 if observe_agent_levels else 2
         self._player_obs_offset = 3 * max_num_food
         self._tile_obs_offset = self._player_obs_offset + self._player_obs_len * players
-        # every agent sees itself first, then the others in index order
-        self._view_order = [
-            [i] + [j for j in range(players) if j != i] for i in range(players)
-        ]
+        self._view_order = [[0, 1], [1, 0]]  # every agent sees itself first
 
         self.action_space = gym.spaces.Tuple([gym.spaces.Discrete(len(Action))] * players)
         self.observation_space = gym.spaces.Tuple([self._get_observation_space()] * players)
@@ -208,12 +188,12 @@ class ForestTempleEnv(gym.Env):
 
         if self._grid_observation:
             side = 1 + 2 * self.sight
-            high = np.ones((3 + self.num_colours, side, side), dtype=np.float32)
+            high = np.ones((3 + N_COLOURS, side, side), dtype=np.float32)
             high[0] *= max_player_level if self._observe_agent_levels else 1
             high[1] *= max_level
             return gym.spaces.Box(low=np.zeros_like(high), high=high, dtype=np.float32)
 
-        n_tiles = self.num_colours * self.tiles_per_colour
+        n_tiles = N_COLOURS * self.tiles_per_colour
         low = np.full(self._tile_obs_offset + 2 * n_tiles, -1, dtype=np.float32)
         high = np.empty_like(low)
         ymax, xmax = self.rows - 1, self.cols - 1
@@ -252,8 +232,8 @@ class ForestTempleEnv(gym.Env):
 
     @property
     def agent_colours(self):
-        """Colour of every agent (hidden from the agents themselves)."""
-        return [Colour.from_index(p.colour) for p in self.players]
+        """Colour of each agent (hidden from the agents themselves)."""
+        return [p.colour for p in self.players]
 
     # ----------------------------------------------------------------- helpers
 
@@ -308,11 +288,10 @@ class ForestTempleEnv(gym.Env):
         cells = self._random_free_cells(self.n_agents)
         if len(cells) < self.n_agents:
             raise RuntimeError("Field too small to place all agents")
-        colours = self.np_random.integers(1, self.num_colours + 1, size=self.n_agents)
         for p, cell, lo, hi, colour in zip(
-                self.players, cells, min_levels[perm], max_levels[perm], colours
+                self.players, cells, min_levels[perm], max_levels[perm], AGENT_COLOURS
         ):
-            p.setup(cell, int(self.np_random.integers(lo, hi + 1)), int(colour))
+            p.setup(cell, int(self.np_random.integers(lo, hi + 1)), colour)
 
     def spawn_food(self, max_num_food, min_levels, max_levels):
         min_levels = max_levels if self.force_coop else min_levels
@@ -339,7 +318,7 @@ class ForestTempleEnv(gym.Env):
         self._food_spawned = float(self.field.sum())
 
     def spawn_tiles(self):
-        colours = np.repeat(np.arange(1, self.num_colours + 1), self.tiles_per_colour)
+        colours = np.repeat([int(c) for c in Colour], self.tiles_per_colour)
         for cell, colour in zip(self._random_free_cells(colours.size), colours):
             self.tiles[cell] = colour
 
@@ -396,12 +375,8 @@ class ForestTempleEnv(gym.Env):
             colour = self.tiles[player.position]
             if not colour:
                 continue
-            if colour == player.colour:
-                player.reward += self.tile_reward
-            else:
-                player.reward -= self.tile_penalty
-            if self.consume_tiles:
-                self.tiles[player.position] = 0
+            player.reward += self.tile_value if colour == player.colour else -self.tile_value
+            self.tiles[player.position] = 0  # each tile can be stepped on once
 
     def _load_food(self, loading):
         while loading:
@@ -450,7 +425,7 @@ class ForestTempleEnv(gym.Env):
                 o += self._player_obs_len
 
         tiles = self.tiles[r0:r1, c0:c1]
-        seen = [0] * (self.num_colours + 1)
+        seen = [0] * (N_COLOURS + 1)
         for ty, tx in zip(*np.nonzero(tiles)):
             colour = tiles[ty, tx]
             slot = (colour - 1) * self.tiles_per_colour + seen[colour]
@@ -461,15 +436,15 @@ class ForestTempleEnv(gym.Env):
         return obs
 
     def _grid_obs(self):
-        """Layers: agent levels, food levels, accessibility, then one binary
-        layer per tile colour. Padded so every agent's view is a plain slice."""
+        """Layers: agent levels, food levels, accessibility, red tiles, blue
+        tiles. Padded so every agent's view is a plain slice."""
         s = self.sight
-        layers = np.zeros((3 + self.num_colours, self.rows + 2 * s, self.cols + 2 * s), np.float32)
+        layers = np.zeros((3 + N_COLOURS, self.rows + 2 * s, self.cols + 2 * s), np.float32)
         inner = (slice(s, s + self.rows), slice(s, s + self.cols))
 
         layers[1][inner] = self.field
         layers[2][inner] = self.field == 0
-        for colour in range(1, self.num_colours + 1):
+        for colour in Colour:
             layers[2 + colour][inner] = self.tiles == colour
         for p in self.players:
             r, c = p.position[0] + s, p.position[1] + s

@@ -22,7 +22,9 @@ from .environment import Colour
 
 _BLACK = (0, 0, 0)
 _WHITE = (255, 255, 255)
+_FONTS = ["DejaVu Sans", "Liberation Sans", "Arial", "Helvetica"]  # first one installed wins
 _ICON_DIR = os.path.join(os.path.dirname(__file__), "icons")
+_WARMUP_FRAMES = 4  # frames swallowed while the window gets mapped (they come out black)
 
 
 def _circle(cx, cy, radius, resolution):
@@ -38,16 +40,29 @@ def _draw(mode, verts, colour):
     pyglet.graphics.draw(n, mode, ("v2f", verts), ("c3B", colour * n))
 
 
+def _make_window(width, height):
+    """Window with 4x multisampling (smooth edges) if the driver supports it."""
+    for config in (
+            gl.Config(sample_buffers=1, samples=4, double_buffer=True),
+            gl.Config(double_buffer=True),
+    ):
+        try:
+            return pyglet.window.Window(width=width, height=height, config=config)
+        except pyglet.window.NoSuchConfigException:
+            continue
+    return pyglet.window.Window(width=width, height=height)
+
+
 class Viewer:
     def __init__(self, world_size):
         self.rows, self.cols = world_size
-        self.grid_size = 50
-        self.cell = self.grid_size + 1  # cell pitch including the grid line
+        self.grid_size = 50  # interior of a cell, in pixels
+        self.cell = self.grid_size + 1  # cell pitch including one grid line
 
         self.width = 1 + self.cols * self.cell
         self.height = 1 + self.rows * self.cell
         # always visible: pixels of a hidden (unmapped) window can't be read back reliably
-        self.window = pyglet.window.Window(width=self.width, height=self.height)
+        self.window = _make_window(self.width, self.height)
         self.window.on_close = self._on_close
         self.isopen = True
 
@@ -56,6 +71,12 @@ class Viewer:
 
         self.img_apple = pyglet.image.load(os.path.join(_ICON_DIR, "apple.png"))
         self.img_agent = pyglet.image.load(os.path.join(_ICON_DIR, "agent.png"))
+
+        for _ in range(_WARMUP_FRAMES):
+            self.window.switch_to()
+            self.window.dispatch_events()
+            self.window.clear()
+            self.window.flip()
 
     def close(self):
         if self.isopen:
@@ -66,8 +87,12 @@ class Viewer:
         self.close()
 
     def _cell_origin(self, row, col):
-        """Bottom-left pixel of a grid cell (row 0 is at the top)."""
-        return self.cell * col, self.height - self.cell * (row + 1)
+        """Bottom-left pixel of a cell's interior (row 0 is at the top)."""
+        return self.cell * col + 1, self.cell * (self.rows - 1 - row) + 1
+
+    def _cell_centre(self, row, col):
+        x, y = self._cell_origin(row, col)
+        return x + self.grid_size / 2, y + self.grid_size / 2
 
     def render(self, env, return_rgb_array=False):
         if not self.isopen:
@@ -78,8 +103,8 @@ class Viewer:
         gl.glClearColor(1, 1, 1, 1)
         self.window.clear()
 
-        self._draw_grid()
         self._draw_tiles(env)
+        self._draw_grid()
         self._draw_food(env)
         self._draw_players(env)
 
@@ -93,67 +118,69 @@ class Viewer:
         return arr if return_rgb_array else self.isopen
 
     def _draw_grid(self):
+        # +0.5 puts each 1px line exactly on a pixel row/column; the last line
+        # lands on the final pixel, so the top and right borders are visible
         verts = []
-        for r in range(self.rows + 1):
-            y = self.cell * r + 1
-            verts += [0, y, self.cell * self.cols, y]
-        for c in range(self.cols + 1):
-            x = self.cell * c + 1
-            verts += [x, 0, x, self.cell * self.rows]
+        for i in range(self.rows + 1):
+            y = self.cell * i + 0.5
+            verts += [0, y, self.width, y]
+        for i in range(self.cols + 1):
+            x = self.cell * i + 0.5
+            verts += [x, 0, x, self.height]
         _draw(gl.GL_LINES, verts, _BLACK)
 
     def _draw_tiles(self, env):
-        inset = 2
+        inset = 3
         for row, col in zip(*env.tiles.nonzero()):
             x, y = self._cell_origin(row, col)
-            x0, y0 = x + 1 + inset, y + 1 + inset
-            x1, y1 = x + self.cell - inset, y + self.cell - inset
-            quad = [x0, y0, x1, y0, x1, y1, x0, y1]
-            _draw(gl.GL_QUADS, quad, Colour.from_index(int(env.tiles[row, col])).rgb)
-            _draw(gl.GL_LINE_LOOP, quad, _BLACK)
+            x0, y0 = x + inset, y + inset
+            x1, y1 = x + self.grid_size - inset, y + self.grid_size - inset
+            _draw(gl.GL_QUADS, [x0, y0, x1, y0, x1, y1, x0, y1], Colour(int(env.tiles[row, col])).rgb)
+            # outline drawn through pixel centres
+            x0, y0, x1, y1 = x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5
+            _draw(gl.GL_LINE_LOOP, [x0, y0, x1, y0, x1, y1, x0, y1], _BLACK)
 
-    def _draw_sprites(self, image, cells, scale_to):
+    def _draw_sprites(self, image, cells, size):
         batch = pyglet.graphics.Batch()
-        offset = (self.cell - scale_to) / 2
+        offset = (self.grid_size - size) / 2
         sprites = []
         for row, col in cells:
             x, y = self._cell_origin(row, col)
             sprite = pyglet.sprite.Sprite(image, x + offset, y + offset, batch=batch)
-            sprite.scale = scale_to / sprite.width
+            sprite.scale = size / image.width
             sprites.append(sprite)
         batch.draw()
 
     def _draw_food(self, env):
         cells = list(zip(*env.field.nonzero()))
-        self._draw_sprites(self.img_apple, cells, self.grid_size)
+        self._draw_sprites(self.img_apple, cells, self.grid_size - 4)
         for row, col in cells:
             self._draw_badge(row, col, env.field[row, col])
 
     def _draw_players(self, env):
-        radius = 0.46 * self.grid_size
+        radius = self.grid_size / 2 - 2
         for p in env.players:
-            x, y = self._cell_origin(*p.position)
-            disc = _circle(x + self.cell / 2, y + self.cell / 2, radius, 32)
-            _draw(gl.GL_POLYGON, disc, Colour.from_index(p.colour).rgb)
+            disc = _circle(*self._cell_centre(*p.position), radius, 48)
+            _draw(gl.GL_POLYGON, disc, p.colour.rgb)
             _draw(gl.GL_LINE_LOOP, disc, _BLACK)
 
-        self._draw_sprites(self.img_agent, [p.position for p in env.players], 0.7 * self.grid_size)
+        self._draw_sprites(self.img_agent, [p.position for p in env.players], 0.66 * self.grid_size)
         for p in env.players:
             self._draw_badge(*p.position, p.level)
 
     def _draw_badge(self, row, col, level):
         x, y = self._cell_origin(row, col)
-        bx, by = x + 0.75 * self.cell, y + 0.25 * self.cell
+        bx, by = x + 0.76 * self.grid_size, y + 0.24 * self.grid_size
         hexagon = _circle(bx, by, self.grid_size / 5, 6)
         _draw(gl.GL_POLYGON, hexagon, _WHITE)
         _draw(gl.GL_LINE_LOOP, hexagon, _BLACK)
         pyglet.text.Label(
             str(level),
-            font_name="Times New Roman",
-            font_size=12,
+            font_name=_FONTS,
+            font_size=10,
             bold=True,
-            x=bx,
-            y=by + 2,
+            x=round(bx),
+            y=round(by),
             anchor_x="center",
             anchor_y="center",
             color=(*_BLACK, 255),
